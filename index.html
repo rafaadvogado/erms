@@ -806,6 +806,9 @@ function mesclar(a, b) {
   });
   r.config = Object.assign({}, b.config || {}, a.config || {});
   r.config.pacotesAplicados = [...new Set([...(a.config?.pacotesAplicados || []), ...(b.config?.pacotesAplicados || [])])];
+  // ajustes da aba Fiscal: vale a versão salva por último (_m), nunca um objeto vazio/antigo de outro aparelho
+  { const fa = a.config && a.config.fiscal, fb = b.config && b.config.fiscal;
+    if (fa || fb) r.config.fiscal = !fb ? fa : !fa ? fb : ((fa._m || '') > (fb._m || '') ? fa : fb); }
   ['ultimoBackup', 'alterado'].forEach(k => { const x = a.config?.[k] || '', y = b.config?.[k] || ''; r.config[k] = x > y ? x : y });
   return r;
 }
@@ -944,7 +947,7 @@ VIEWS.config = () => `<div class="top"><div><h1>Backup e ajustes</h1><div class=
 <p class="sub">Restaurar substitui os dados em todos os aparelhos. Use só se precisar voltar a uma cópia anterior.</p></div>
 <div class="card"><h2>Planilhas (Excel)</h2><div class="acts">${['processos', 'pessoas', 'conversas', 'prazos', 'leads', 'honorarios'].map(c => `<button onclick="csv('${c}')">⬇ ${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div></div>
 <div class="card"><h2>Instalar o app</h2><p class="sub"><b>Windows:</b> no Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ → "Instalar ERMS").<br><b>iPhone:</b> no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</p></div>
-<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 29/11 20:53 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
+<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 30/11 20:35 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
 importar = function (f) {
   if (!f) return; const r = new FileReader();
   r.onload = () => {
@@ -1653,7 +1656,6 @@ function desativarNotif() { localStorage.removeItem(NOTIF_ON); render() }
 /* ===== Ícones de traço fino no lugar dos emojis (celular e computador) =====
    Troca automaticamente, em toda a tela, os emojis conhecidos por ícones SVG de linha fina. */
 const ICO = {
-  '🧾': '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   '💬': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   '⚠': '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   '✎': '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
@@ -1673,6 +1675,7 @@ const ICO = {
   '🔗': '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   '🤝': '<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.9-3.9a3 3 0 0 0-4.2 0l-.9.9a1 1 0 1 1-3-3l2.8-2.8a5 5 0 0 1 6.1-.8l.5.3a3 3 0 0 0 2.4.4L21 3"/><path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8"/>',
   '💰': '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  '🧾': '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   '📱': '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
   '📲': '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
   '📤': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
@@ -2341,7 +2344,7 @@ function fxAgenda(ano) {
   if (bloqueado()) return; const c = fxCfg(), ini = fxIni();
   if (!c.inicio) { alert('Informe antes a data de abertura do CNPJ em Fiscal → Ajustes.'); return }
   const exc = db.excluidos || {}, ids = new Set(db.prazos.map(z => z.id)), agora = new Date().toISOString(), N = [];
-  const add = (id, data, titulo, obs) => { if (ids.has(id) || exc[id]) return; N.push({ id, tipo: 'Tarefa', data, titulo, obs, feito: false, criado: agora, fiscal: 1 }) };
+  const add = (id, data, titulo, obs) => { if (ids.has(id) || exc[id]) return; N.push({ id, tipo: 'Tarefa', data, titulo, obs, feito: false, criado: agora, fiscal: 1, conferir: true }) };
   for (let m = 1; m <= 12; m++) {
     const k = ano + '-' + pad(m); if (k < ini) continue; const nx = fxMes(k, 1);
     add(`fx-${k}-esocial`, fxUtilAntes(nx + '-15'), `Fiscal: pró-labore de ${fxMesTxt(k)} – fechar a folha no eSocial e transmitir a DCTFWeb`,
@@ -2369,21 +2372,23 @@ function fxLancarProLabore(k) {
   save(); render(); toast('Pró-labore e DARF do INSS lançados no livro-caixa. Ajuste as datas se pagar em outro dia.');
 }
 function fxPagarDAS(k) { const d = fxDAS(k); fxNovo('Despesa', { categoria: 'DAS', competencia: k, valor: Math.round(d.das * 100) / 100, data: fxUtilAntes(fxMes(k, 1) + '-20'), descricao: `DAS competência ${fxMesTxt(k)} (estimado pelo ERMS: ${money(d.das)} – confira com o valor da guia)` }) }
+/* receita bruta da sua parte: se informado o valor que caiu na conta, soma de volta o IR retido (inclui juros/correção) */
+function fxBrutoHon(h) { const pp = pctDe(h), ir = irDe(h), base = (h.pago && +h.valorRecebido > 0) ? +h.valorRecebido / (1 - ir / 100) : (+h.valor || 0); return Math.round(base * (100 - pp)) / 100 }
 function fxImportar(hid) {
   if (bloqueado()) return; const h = byId('honorarios', hid); if (!h) return 0;
   if (fxL().some(f => f.honorarioId === hid)) return 0;
-  const pp = pctDe(h), bruto = Math.round((+h.valor || 0) * (100 - pp)) / 100, ir = irDe(h);
+  const pp = pctDe(h), bruto = fxBrutoHon(h), ir = irDe(h);
   db.fiscal.push({ id: uid(), criado: new Date().toISOString(), tipo: 'Receita', categoria: FX_HON_CAT[h.tipo] || 'Outras receitas', data: h.dataPagamento, valor: bruto, descricao: (h.descricao || h.tipo || 'Honorários') + (pp ? ` (minha parte: ${pctTxt(100 - pp)})` : ''), pessoaId: h.pessoaId || '', processoId: h.processoId || '', honorarioId: hid, nf: '', obs: ir > 0 ? `IR retido na fonte: ${money(bruto * ir / 100)} (${String(ir).replace('.', ',')}%). Guarde o comprovante.` : '' });
   return 1;
 }
 function fxImportarUm(hid) { if (fxImportar(hid)) { save(); render(); toast('Lançado como receita. Informe o nº da nota fiscal.') } }
 function fxImportarTodos() { if (bloqueado()) return; const L = fxPendHon(); if (!L.length) return; if (!confirm(`Lançar ${L.length} honorário(s) recebido(s) como receita da sociedade?\n\nSó lance o que foi recebido pela sociedade (CNPJ). Honorários de contratos feitos no seu CPF continuam sendo da pessoa física.`)) return; let n = 0; L.forEach(h => n += fxImportar(h.id)); save(); render(); toast(n + ' receita(s) lançada(s).') }
 function fxPendHon() { const c = fxCfg(); return db.honorarios.filter(h => h.pago && h.dataPagamento && (!c.inicio || h.dataPagamento >= c.inicio) && !fxL().some(f => f.honorarioId === h.id) && !(c.ignorarHon || []).includes(h.id)).sort(by('dataPagamento')) }
-function fxIgnorar(hid) { if (bloqueado()) return; const c = fxCfg(); c.ignorarHon = [...new Set([...(c.ignorarHon || []), hid])]; save(); render(); toast('Marcado como recebido no CPF (não entra na sociedade).') }
+function fxIgnorar(hid) { if (bloqueado()) return; const c = fxCfg(); c.ignorarHon = [...new Set([...(c.ignorarHon || []), hid])]; c._m = new Date().toISOString(); save(); render(); toast('Marcado como recebido no CPF (não entra na sociedade).') }
 function fxSalvarCfg(frm) {
   if (bloqueado()) return; const c = fxCfg(), E = frm.elements;
   c.inicio = E.inicio.value; c.cnpj = E.cnpj.value.trim(); c.proLabore = parseMoney(E.proLabore.value) || 0; c.tetoInss = parseMoney(E.tetoInss.value) || 8475.55;
-  c.escrituracao = E.escrituracao.checked; c.opcaoSimples = E.opcaoSimples.checked; c.municipio = E.municipio.value.trim();
+  c.escrituracao = E.escrituracao.checked; c.opcaoSimples = E.opcaoSimples.checked; c.municipio = E.municipio.value.trim(); c._m = new Date().toISOString();
   save(); render(); toast('Ajustes fiscais salvos.');
 }
 function fxCsv(ano) {
@@ -2471,7 +2476,7 @@ function fxVImp() {
   const c = fxCfg(), L = fxPendHon();
   if (!c.inicio) return '<div class="card empty">Informe primeiro a data de abertura do CNPJ em <a href="javascript:st.ftab=\'cfg\';render()">Ajustes</a>. Só os honorários recebidos a partir dessa data aparecem aqui.</div>';
   return `<div class="card"><h2>Honorários recebidos desde ${fd(c.inicio)} ainda fora do livro-caixa</h2><div class="sub" style="margin-bottom:10px">Lance só o que foi recebido pela sociedade (CNPJ, com nota fiscal). O que entrou no seu CPF (contratos antigos, sucumbência em seu nome) marque como "recebido no CPF". O valor lançado é a sua parte bruta, antes do IR retido.</div>
-  ${L.length ? `<div class="acts" style="margin-bottom:10px"><button class="pri" onclick="fxImportarTodos()">Lançar todos (${L.length})</button></div>` + tabelaRel(['Recebido em', 'Cliente', 'Descrição', 'Sua parte (bruta)', ''], L.map(h => [fd(h.dataPagamento), esc(nomeP(h.pessoaId)), `${esc(h.descricao || h.tipo || '')}<div class="sub">${esc(h.tipo || '')}${h.tipo === 'Reembolso de despesas' ? ' · reembolso normalmente não é receita' : ''}</div>`, money((+h.valor || 0) * (100 - pctDe(h)) / 100), `<button onclick="fxImportarUm('${h.id}')">Lançar</button> <button onclick="fxIgnorar('${h.id}')">Recebido no CPF</button>`]), [3]) : '<div class="empty">Tudo em dia: nenhum honorário recebido pendente.</div>'}</div>`;
+  ${L.length ? `<div class="acts" style="margin-bottom:10px"><button class="pri" onclick="fxImportarTodos()">Lançar todos (${L.length})</button></div>` + tabelaRel(['Recebido em', 'Cliente', 'Descrição', 'Sua parte (bruta)', ''], L.map(h => [fd(h.dataPagamento), esc(nomeP(h.pessoaId)), `${esc(h.descricao || h.tipo || '')}<div class="sub">${esc(h.tipo || '')}${h.tipo === 'Reembolso de despesas' ? ' · reembolso normalmente não é receita' : ''}</div>`, money(fxBrutoHon(h)), `<button onclick="fxImportarUm('${h.id}')">Lançar</button> <button onclick="fxIgnorar('${h.id}')">Recebido no CPF</button>`]), [3]) : '<div class="empty">Tudo em dia: nenhum honorário recebido pendente.</div>'}</div>`;
 }
 function fxVCfg() {
   const c = fxCfg(), p = fxProLab(), mn = v => v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
