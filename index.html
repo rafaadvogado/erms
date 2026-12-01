@@ -947,7 +947,7 @@ VIEWS.config = () => `<div class="top"><div><h1>Backup e ajustes</h1><div class=
 <p class="sub">Restaurar substitui os dados em todos os aparelhos. Use só se precisar voltar a uma cópia anterior.</p></div>
 <div class="card"><h2>Planilhas (Excel)</h2><div class="acts">${['processos', 'pessoas', 'conversas', 'prazos', 'leads', 'honorarios'].map(c => `<button onclick="csv('${c}')">⬇ ${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div></div>
 <div class="card"><h2>Instalar o app</h2><p class="sub"><b>Windows:</b> no Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ → "Instalar ERMS").<br><b>iPhone:</b> no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</p></div>
-<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 30/11 20:35 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
+<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 30/11 22:01 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
 importar = function (f) {
   if (!f) return; const r = new FileReader();
   r.onload = () => {
@@ -2498,6 +2498,291 @@ function fxVCfg() {
 }
 /* ---------- fim FISCAL ---------- */
 const fxUV0 = uniqVals; uniqVals = function (col, k) { const a = fxUV0(col, k); return col === 'fiscal' && k === 'categoria' ? [...new Set([...Object.values(FX_CAT).flat(), ...a])] : a };
+
+/* ================= FISCAL – MODO PESSOA FÍSICA (CNPJ técnico) – 30/11/2026 =================
+   Regime em db.config.fiscal.regime: 'pf' (padrão) ou 'sociedade' (código acima, guardado para 2028).
+   Campos novos nos lançamentos (mesma coleção db.fiscal): origem, irRetido, cbs, ibs, nfEmitida, dedutivel.
+   Valores são ESTIMATIVAS para conferência; alíquotas e datas editáveis em Ajustes. */
+const FXO_RPV = 'RPV/precatório (IR retido 3%)', FXO_PF = 'Cliente pessoa física (carnê-leão)', FXO_REP = 'Repasse de outro advogado/sociedade';
+const FX_ORIGENS = [FXO_RPV, FXO_PF, FXO_REP];
+const FX_NANO = 40500, FX_SOC_LIM = 100000;
+const FX_DED_CAT = ['Aluguel e condomínio', 'Internet e telefone', 'Anuidade OAB', 'Sistemas e assinaturas'];
+FX_CAT['Despesa'] = [...new Set([...FX_CAT['Despesa'], 'CBS/IBS', 'GPS INSS (contribuinte individual)', 'Carnê-leão (DARF 0190)'])];
+const FX_TAB_M = [[2428.80, 0, 0], [2826.65, .075, 182.16], [3751.05, .15, 394.16], [4664.68, .225, 675.49], [Infinity, .275, 908.73]];
+const FX_TAB_A = [[29145.60, 0, 0], [33919.80, .075, 2185.92], [45012.60, .15, 4729.91], [55976.16, .225, 8105.85], [Infinity, .275, 10904.66]];
+const fxTab = (T, b) => { if (b <= 0) return 0; const f = T.find(x => b <= x[0]); return Math.max(0, b * f[1] - f[2]) };
+const fxRedM = r => r <= 5000 ? Infinity : r <= 7350 ? Math.max(0, 978.62 - .133145 * r) : 0;      // Lei 15.270/2025 (mensal)
+const fxRedA = r => r <= 60000 ? Infinity : r <= 88200 ? Math.max(0, 8429.73 - .095575 * r) : 0;  // Lei 15.270/2025 (anual)
+const fxIRm = (base, rend) => { const i = fxTab(FX_TAB_M, base); return Math.max(0, i - Math.min(i, fxRedM(rend))) };
+const fxIRa = (base, rend) => { const i = fxTab(FX_TAB_A, base); return Math.max(0, i - Math.min(i, fxRedA(rend))) };
+const fxR2 = v => Math.round((+v || 0) * 100) / 100;
+const fxPF = () => (fxCfg().regime || 'pf') !== 'sociedade';
+const fxIniPF = () => (fxCfg().pfInicio || '').slice(0, 7);
+function fxP() {   // parâmetros do modo pessoa física, com padrões
+  const c = fxCfg(), num = (v, d) => (v === '' || v == null || isNaN(+v)) ? d : +v;
+  return { cbs: num(c.cbsPct, 8.8), ibs: num(c.ibsPct, 0.1), red: c.reducao30 !== false, desde: c.cbsDesde || '2027-01', dia: Math.min(28, Math.max(1, num(c.cbsDia, 20))),
+    teto: +c.tetoInss || 8475.55, base: c.inssBase === '' || c.inssBase == null || c.inssBase === 'teto' ? 'teto' : +c.inssBase, gps: c.gpsCodigo || '1007' };
+}
+const fxInssBase = () => { const p = fxP(); return p.base === 'teto' ? p.teto : Math.min(p.teto, +p.base || 0) };
+function fxUtilDepois(s) { let d = parseD(s); const ok = x => { const w = x.getDay(); return w && w !== 6 && !FER_NAC.has(isoD(x)) }; while (!ok(d)) d.setDate(d.getDate() + 1); return isoD(d) }
+const fxUltimoUtil = k => fxUtilAntes(isoD(new Date(+k.slice(0, 4), +k.slice(5, 7), 0, 12)));
+const fxOrigem = f => f.origem || FXO_PF;
+const fxCbsDe = (f, P = fxP()) => { if (f.tipo !== 'Receita' || (f.data || '').slice(0, 7) < P.desde) return { cbs: 0, ibs: 0 }; const k = P.red ? .7 : 1, v = +f.valor || 0; return { cbs: fxR2(v * P.cbs / 100 * k), ibs: fxR2(v * P.ibs / 100 * k) } };
+const fxPagoCat = (k, cat) => fxL().filter(f => f.tipo === 'Despesa' && f.categoria === cat && (f.competencia || (f.data || '').slice(0, 7)) === k);
+const fxRecMes = k => fxL().filter(f => f.tipo === 'Receita' && (f.data || '').startsWith(k));
+
+/* um mês no modo pessoa física */
+function fxMesPF(k) {
+  const P = fxP(), R = fxRecMes(k), rec = R.reduce((s, f) => s + (+f.valor || 0), 0);
+  const cb = R.reduce((a, f) => { const x = fxCbsDe(f, P); return { cbs: a.cbs + x.cbs, ibs: a.ibs + x.ibs } }, { cbs: 0, ibs: 0 });
+  const irRet = R.reduce((s, f) => s + (+f.irRetido || 0), 0);
+  const recPF = R.filter(f => fxOrigem(f) === FXO_PF).reduce((s, f) => s + (+f.valor || 0), 0);
+  const ded = fxL().filter(f => f.tipo === 'Despesa' && f.dedutivel && (f.data || '').startsWith(k)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const inss = fxR2(fxInssBase() * .2), nx = fxMes(k, 1);
+  const baseCL = Math.max(0, recPF - Math.min(ded, recPF) - (recPF > 0 ? inss : 0)), carne = recPF > 0 ? fxR2(fxIRm(baseCL, Math.max(0, recPF - Math.min(ded, recPF)))) : 0;
+  const pg = cat => fxPagoCat(k, cat).reduce((s, f) => s + (+f.valor || 0), 0);
+  return { k, rec, cbs: fxR2(cb.cbs), ibs: fxR2(cb.ibs), cbsIbs: fxR2(cb.cbs + cb.ibs), aplicaCbs: k >= P.desde, venCbs: fxUtilAntes(nx + '-' + pad(P.dia)), pgCbs: pg('CBS/IBS'),
+    irRet: fxR2(irRet), inss, venInss: fxUtilDepois(nx + '-15'), pgInss: pg('GPS INSS (contribuinte individual)'), recPF, ded, baseCL, carne, venCarne: fxUltimoUtil(nx), pgCarne: pg('Carnê-leão (DARF 0190)') };
+}
+function fxAnoPF(ano) {
+  const ini = fxIniPF(), hoje = todayStr().slice(0, 7), M = [];
+  for (let m = 1; m <= 12; m++) { const k = ano + '-' + pad(m); if (ini && k < ini) continue; if (k > hoje && !fxL().some(f => (f.data || '').startsWith(k))) continue; M.push(fxMesPF(k)) }
+  const tot = key => M.reduce((s, x) => s + (+x[key] || 0), 0);
+  const rend = fxL().filter(f => f.tipo === 'Receita' && (f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const ded = fxL().filter(f => f.tipo === 'Despesa' && f.dedutivel && (f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const inssPago = fxL().filter(f => f.tipo === 'Despesa' && f.categoria === 'GPS INSS (contribuinte individual)' && (f.competencia || f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const carnePago = fxL().filter(f => f.tipo === 'Despesa' && f.categoria === 'Carnê-leão (DARF 0190)' && (f.competencia || f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const cbsPago = fxL().filter(f => f.tipo === 'Despesa' && f.categoria === 'CBS/IBS' && (f.competencia || f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.valor || 0), 0);
+  const irRet = fxL().filter(f => f.tipo === 'Receita' && (f.data || '').startsWith(ano)).reduce((s, f) => s + (+f.irRetido || 0), 0);
+  const bC = Math.max(0, rend - Math.min(ded, rend) - inssPago), bS = Math.max(0, rend - Math.min(rend * .2, 17640));
+  const irC = fxIRa(bC, rend), irS = fxIRa(bS, rend), irDev = Math.min(irC, irS), modelo = irS < irC ? 'simplificada' : 'completa';
+  const saldo = fxR2(irDev - irRet - carnePago);
+  const prox = String(+ano + 1), aRec = db.honorarios.filter(h => !h.pago && (h.vencimento || '').startsWith(prox)).reduce((s, h) => s + (+h.valor || 0) * (100 - pctDe(h)) / 100, 0);
+  const precProx = db.honorarios.filter(h => !h.pago && h.forma === 'RPV / Precatório' && (h.vencimento || '').startsWith(prox)).reduce((s, h) => s + (+h.valor || 0) * (100 - pctDe(h)) / 100, 0);
+  return { M, rend: fxR2(rend), ded: fxR2(ded), inssPago: fxR2(inssPago), carnePago: fxR2(carnePago), cbsPago: fxR2(cbsPago), irRet: fxR2(irRet), irDev: fxR2(irDev), modelo, saldo,
+    cbsDevido: fxR2(tot('cbsIbs')), aRec: fxR2(aRec), precProx: fxR2(precProx), soc: rend + aRec > FX_SOC_LIM };
+}
+function fxAlertasPF(pa) {
+  const c = fxCfg(), t = todayStr(), ano = pa.slice(0, 4), A = [], ini = fxIniPF();
+  if (!c.pfInicio) A.push(['r', 'Informe a <b>data de início do CNPJ técnico</b> em <a href="javascript:st.ftab=\'cfg\';render()">Ajustes</a>: ela define desde quando os honorários entram no Fiscal e a agenda.']);
+  const semNF = fxL().filter(f => f.tipo === 'Receita' && !f.nf && !f.nfEmitida && (!ini || (f.data || '') >= c.pfInicio));
+  if (semNF.length) A.push(['y', `${semNF.length} receita(s) sem nota fiscal emitida. <a href="javascript:st.ftab='caixa';st.fcm='';st.fct='Receita';render()">Ver</a>`]);
+  const Y = fxAnoPF(ano);
+  if (Y.rend > FX_NANO) A.push(['r', `Recebido no CPF em ${ano}: ${money(Y.rend)} – passou do limite do nanoempreendedor (${money(FX_NANO)}). Confira o enquadramento na CBS/IBS.`]);
+  else if (Y.rend >= FX_NANO * .8) A.push(['y', `Recebido no CPF em ${ano}: ${money(Y.rend)} (${fxPct(Y.rend / FX_NANO)} do limite do nanoempreendedor).`]);
+  const venc = [];
+  for (let k = ini || t.slice(0, 7); k < t.slice(0, 7); k = fxMes(k, 1)) {
+    const m = fxMesPF(k);
+    if (m.aplicaCbs && m.cbsIbs > 0 && !m.pgCbs && m.venCbs < t) venc.push(`CBS/IBS de ${fxMesTxt(k)} (${money(m.cbsIbs)}, venceu ${fd(m.venCbs)})`);
+    if (m.inss > 0 && !m.pgInss && m.venInss < t) venc.push(`INSS/GPS de ${fxMesTxt(k)} (${money(m.inss)}, venceu ${fd(m.venInss)})`);
+    if (m.carne > 0 && !m.pgCarne && m.venCarne < t) venc.push(`carnê-leão de ${fxMesTxt(k)} (${money(m.carne)}, venceu ${fd(m.venCarne)})`);
+    if (venc.length > 12) break;
+  }
+  if (venc.length) A.push(['r', 'Vencido(s) sem pagamento registrado: ' + venc.join('; ') + '. Se já pagou, registre no livro-caixa.']);
+  if (Y.precProx > FX_SOC_LIM) A.push(['y', `RPVs/precatórios previstos para ${+ano + 1}: ${money(Y.precProx)} (sua parte). Acima de ${money(FX_SOC_LIM)}: <b>avalie abrir a sociedade</b>.`]);
+  else if (Y.soc) A.push(['y', `Recebido em ${ano} + previsto para ${+ano + 1} passa de ${money(FX_SOC_LIM)}: <b>avalie abrir a sociedade</b>.`]);
+  if (c.pfInicio && !db.prazos.some(z => z.id && z.id.startsWith('fx-pf-' + t.slice(0, 7)))) A.push(['', `A agenda fiscal (pessoa física) ainda não foi criada para os próximos meses. <button onclick="fxAgendaPF(${t.slice(0, 4)})">Criar agenda de ${t.slice(0, 4)}</button>`]);
+  return A;
+}
+/* agenda – ids fixos (não duplica, não volta se apagada) */
+function fxTarefasMesPF(k, N, ids, exc, agora) {
+  const P = fxP(), nx = fxMes(k, 1), m = fxMesPF(k);
+  const add = (id, data, titulo, obs) => { if (ids.has(id) || exc[id]) return; ids.add(id); N.push({ id, tipo: 'Tarefa', data, titulo, obs, feito: false, criado: agora, fiscal: 1, conferir: true }) };
+  add(`fx-pf-${k}-gps`, fxUtilDepois(nx + '-15'), `Fiscal: GPS do INSS (código ${P.gps}) de ${fxMesTxt(k)}`, `Contribuinte individual: 20% sobre ${money(fxInssBase())} = ${money(m.inss)}. Vencimento dia 15 (se não for dia útil, no dia útil seguinte). Depois, registre o pagamento no Fiscal. Conferir a data.`);
+  if (k >= P.desde) add(`fx-pf-${k}-cbs`, fxUtilAntes(nx + '-' + pad(P.dia)), `Fiscal: apurar e pagar CBS/IBS de ${fxMesTxt(k)}`, `Estimativa do ERMS na aba Fiscal (receita × alíquotas${P.red ? ' × 0,7 pela redução da advocacia' : ''}). Conferir data e valor oficiais.`);
+  if (m.recPF > 0) add(`fx-pf-${k}-carne`, fxUltimoUtil(nx), `Fiscal: carnê-leão de ${fxMesTxt(k)} (receitas de clientes pessoa física)`, `Lançar no Carnê-Leão Web (e-CAC) as receitas de pessoa física do mês (${money(m.recPF)}) e as despesas do livro-caixa; pagar o DARF (código 0190) até o último dia útil do mês seguinte. Conferir a data.`);
+}
+function fxAgendaPF(ano) {
+  if (bloqueado()) return; const c = fxCfg(), ini = fxIniPF();
+  if (!c.pfInicio) { alert('Informe antes a data de início do CNPJ técnico em Fiscal → Ajustes.'); return }
+  const exc = db.excluidos || {}, ids = new Set(db.prazos.map(z => z.id)), agora = new Date().toISOString(), N = [];
+  for (let m = 1; m <= 12; m++) { const k = ano + '-' + pad(m); if (k < ini) continue; fxTarefasMesPF(k, N, ids, exc, agora) }
+  const id = `fx-pf-${ano}-dirpf`; if (!ids.has(id) && !exc[id]) N.push({ id, tipo: 'Tarefa', data: fxUltimoUtil((+ano + 1) + '-05'), titulo: `Fiscal: Declaração de IR de ${ano} (pessoa física)`, obs: 'Use o Resumo do ano da aba Fiscal (rendimentos, IR retido nas RPVs, carnê-leão, INSS e livro-caixa). Prazo: até o fim de maio – conferir a data oficial.', feito: false, criado: agora, fiscal: 1, conferir: true });
+  if (!N.length) { toast('A agenda fiscal de ' + ano + ' já estava criada.'); return }
+  db.prazos.push(...N); save(); render(); toast(N.length + ' tarefa(s) fiscais criadas em Prazos.');
+}
+function fxTarefaNF(f) {   // "Emitir nota fiscal" para cada recebimento
+  const id = 'fx-nf-' + f.id; if (db.prazos.some(z => z.id === id) || (db.excluidos || {})[id] || f.nf || f.nfEmitida) return;
+  db.prazos.push({ id, tipo: 'Tarefa', data: todayStr(), titulo: `Fiscal: emitir nota fiscal – ${nomeP(f.pessoaId) || f.descricao || 'recebimento'} (${money(f.valor)})`, obs: `Recebimento de ${fd(f.data)}. Depois de emitir, informe o nº da NFS-e no lançamento do Fiscal.`, pessoaId: f.pessoaId || '', processoId: f.processoId || '', feito: false, criado: new Date().toISOString(), fiscal: 1, conferir: true });
+}
+function fxPosReceitaPF(f) {   // depois de lançar uma receita: NF + carnê-leão do mês, se for de pessoa física
+  if (!fxPF() || f.tipo !== 'Receita') return;
+  fxTarefaNF(f);
+  if (fxOrigem(f) === FXO_PF && fxCfg().pfInicio) { const N = []; fxTarefasMesPF((f.data || todayStr()).slice(0, 7), N, new Set(db.prazos.map(z => z.id)), db.excluidos || {}, new Date().toISOString()); db.prazos.push(...N.filter(z => z.id.endsWith('-carne'))) }
+}
+
+/* importação de honorários no modo pessoa física */
+const fxIniImp = () => fxPF() ? fxCfg().pfInicio : fxCfg().inicio;
+fxPendHon = function () { const c = fxCfg(), ini = fxIniImp(); return db.honorarios.filter(h => h.pago && h.dataPagamento && (!ini || h.dataPagamento >= ini) && !fxL().some(f => f.honorarioId === h.id) && !(c.ignorarHon || []).includes(h.id)).sort(by('dataPagamento')) };
+const _fxImportarSoc = fxImportar;
+fxImportar = function (hid) {
+  if (!fxPF()) return _fxImportarSoc(hid);
+  if (bloqueado()) return 0; const h = byId('honorarios', hid); if (!h) return 0;
+  if (fxL().some(f => f.honorarioId === hid)) return 0;
+  const pp = pctDe(h), bruto = fxBrutoHon(h), rpv = h.forma === 'RPV / Precatório', ir = irDe(h);
+  const f = { id: uid(), criado: new Date().toISOString(), tipo: 'Receita', categoria: FX_HON_CAT[h.tipo] || 'Outras receitas', data: h.dataPagamento, valor: bruto,
+    descricao: (h.descricao || h.tipo || 'Honorários') + (pp ? ` (minha parte: ${pctTxt(100 - pp)})` : ''), pessoaId: h.pessoaId || '', processoId: h.processoId || '', honorarioId: hid, nf: '', nfEmitida: false,
+    origem: rpv ? FXO_RPV : FXO_PF, irRetido: ir > 0 ? fxR2(bruto * ir / 100) : 0, obs: ir > 0 ? `IR retido na fonte (${String(ir).replace('.', ',')}%). Guarde o comprovante.` : '' };
+  Object.assign(f, fxCbsDe(f)); db.fiscal.push(f); fxPosReceitaPF(f);
+  return 1;
+};
+/* ao marcar um honorário como recebido: oferecer "Lançar no Fiscal" (só no aparelho do titular) */
+{
+  const _hb = HOOKS.honorarios; let antes = false;
+  HOOKS.honorarios = function (rec, isNew, v) { const o = rec.id && byId('honorarios', rec.id); antes = !!(o && o.pago); return _hb ? _hb.apply(this, arguments) : undefined };
+  const _ha = HOOKS.honorarios_after;
+  HOOKS.honorarios_after = function (rec, isNew, v) {
+    if (_ha) _ha.apply(this, arguments);
+    if (typeof SESSAO !== 'undefined' && SESSAO) return;
+    if (!rec.pago || antes || !rec.dataPagamento || fxL().some(f => f.honorarioId === rec.id)) return;
+    const ini = fxIniImp(); if (ini && rec.dataPagamento < ini) return;
+    setTimeout(() => { if (confirm('Lançar este recebimento no Fiscal (livro-caixa) e criar a tarefa "Emitir nota fiscal"?\n\nCancele se o valor não entra na sua receita (ex.: recebido por outra pessoa).')) { if (fxImportar(rec.id)) { const f = fxL().find(x => x.honorarioId === rec.id); if (f) fxTarefaNF(f); save(); render(); toast('Lançado no Fiscal. Tarefa "Emitir nota fiscal" criada em Prazos.') } } }, 300);
+  };
+}
+/* formulário do lançamento: campos novos */
+SCHEMA.fiscal.splice(SCHEMA.fiscal.findIndex(f => f.k === 'nf') + 1, 0,
+  { k: 'nfEmitida', l: 'Nota fiscal emitida', t: 'check' },
+  { k: 'origem', l: 'Origem da receita (define o IR)', t: 'sel', o: FX_ORIGENS },
+  { k: 'irRetido', l: 'IR retido na fonte', t: 'money' },
+  { k: 'dedutivel', l: 'Despesa dedutível no livro-caixa do carnê-leão', t: 'check' });
+{
+  const _fh = HOOKS.fiscal;
+  HOOKS.fiscal = function (rec, isNew) {
+    const r = _fh ? _fh.apply(this, arguments) : undefined;
+    if (rec.tipo === 'Receita') { if (!rec.origem) rec.origem = FXO_PF; Object.assign(rec, fxCbsDe(rec)); delete rec.dedutivel }
+    else { if (isNew && FX_DED_CAT.includes(rec.categoria) && !rec.dedutivel) rec.dedutivel = true; delete rec.origem; if (!(+rec.irRetido)) delete rec.irRetido }
+    if (rec.nf) rec.nfEmitida = true;
+    return r;
+  };
+  const _fa = HOOKS.fiscal_after;
+  HOOKS.fiscal_after = function (rec, isNew) { if (_fa) _fa.apply(this, arguments); if (isNew) fxPosReceitaPF(rec) };
+}
+/* pagamentos rápidos */
+function fxPagarPF(k, cat) {
+  const m = fxMesPF(k), P = fxP();
+  const v = cat === 'CBS/IBS' ? m.cbsIbs : cat === 'Carnê-leão (DARF 0190)' ? m.carne : m.inss, data = cat === 'CBS/IBS' ? m.venCbs : cat === 'Carnê-leão (DARF 0190)' ? m.venCarne : m.venInss;
+  fxNovo('Despesa', { categoria: cat, competencia: k, valor: v, data: data > todayStr() ? todayStr() : data, descricao: `${cat} competência ${fxMesTxt(k)} (estimado pelo ERMS – confira com a guia)${cat.startsWith('GPS') ? ' · código ' + P.gps : ''}` });
+}
+const fxSt = (pg, venc, v) => !(v > 0) ? '<span class="tag">nada a pagar</span>' : pg ? `<span class="tag g">pago</span>` : venc < todayStr() ? `<span class="tag r">pendente – venceu ${fd(venc)}</span>` : `<span class="tag y">pendente – vence ${fd(venc)}</span>`;
+
+/* telas do modo pessoa física */
+function fxVResumoPF() {
+  const pa = st.fpa, m = fxMesPF(pa), P = fxP(), Y = fxAnoPF(pa.slice(0, 4));
+  return `<div class="filters"><label class="sub">Competência <input type="month" value="${pa}" onchange="st.fpa=this.value||'${todayStr().slice(0, 7)}';render()"></label></div>
+  <div class="stats">
+   <div class="stat ok" onclick="st.ftab='caixa';st.fcm='${pa}';st.fct='Receita';render()"><b>${money(m.rec)}</b><span>Recebido no CPF em ${fxMesTxt(pa)} (sua parte bruta)</span></div>
+   <div class="stat"><b>${m.aplicaCbs ? money(m.cbsIbs) : '—'}</b><span>CBS/IBS a recolher</span></div>
+   <div class="stat"><b>${money(m.irRet)}</b><span>IR retido na fonte (RPVs)</span></div>
+   <div class="stat"><b>${money(m.inss)}</b><span>INSS – GPS ${esc(P.gps)}</span></div>
+  </div>
+  ${fxAlertHtml(fxAlertasPF(pa))}
+  <div class="cols"><div class="card"><h2>CBS/IBS de ${fxMesTxt(pa)}</h2>${m.aplicaCbs ? `<dl class="info">
+   <div><dt>Receita do mês</dt><dd>${money(m.rec)}</dd></div>
+   <div><dt>CBS (${String(P.cbs).replace('.', ',')}%${P.red ? ' × 0,7' : ''})</dt><dd>${money(m.cbs)}</dd></div>
+   <div><dt>IBS (${String(P.ibs).replace('.', ',')}%${P.red ? ' × 0,7' : ''})</dt><dd>${money(m.ibs)}</dd></div>
+   <div><dt>Total</dt><dd><b>${money(m.cbsIbs)}</b> ${fxSt(m.pgCbs, m.venCbs, m.cbsIbs)}</dd></div></dl>
+   <div class="acts" style="margin-top:10px">${m.pgCbs || !(m.cbsIbs > 0) ? '' : `<button onclick="fxPagarPF('${pa}','CBS/IBS')">Registrar pagamento</button>`}</div>`
+   : `<div class="empty">A cobrança de CBS/IBS está configurada para começar em ${fxMesTxt(P.desde)}. Ajuste em <a href="javascript:st.ftab='cfg';render()">Ajustes</a>.</div>`}</div>
+  <div class="card"><h2>INSS – contribuinte individual</h2><dl class="info">
+   <div><dt>Base</dt><dd>${money(fxInssBase())}${P.base === 'teto' ? ' (teto)' : ''}</dd></div>
+   <div><dt>20% – GPS código ${esc(P.gps)}</dt><dd><b>${money(m.inss)}</b> ${fxSt(m.pgInss, m.venInss, m.inss)}</dd></div></dl>
+   <div class="acts" style="margin-top:10px">${m.pgInss ? '' : `<button onclick="fxPagarPF('${pa}','GPS INSS (contribuinte individual)')">Registrar pagamento</button>`}</div></div></div>
+  <div class="cols"><div class="card"><h2>IR do mês</h2><dl class="info">
+   <div><dt>IR retido na fonte (RPV/precatório)</dt><dd>${money(m.irRet)} <span class="sub">– abate no ajuste anual</span></dd></div>
+   <div><dt>Receitas de clientes pessoa física (carnê-leão)</dt><dd>${money(m.recPF)}</dd></div>
+   ${m.recPF > 0 ? `<div><dt>Livro-caixa dedutível do mês</dt><dd>${money(m.ded)}</dd></div><div><dt>Base estimada (− livro-caixa − INSS)</dt><dd>${money(m.baseCL)}</dd></div>
+   <div><dt>Carnê-leão estimado</dt><dd><b>${money(m.carne)}</b> ${fxSt(m.pgCarne, m.venCarne, m.carne)}</dd></div>` : '<div><dt>Carnê-leão</dt><dd>sem receita de pessoa física no mês</dd></div>'}</dl>
+   <div class="acts" style="margin-top:10px">${m.carne > 0 && !m.pgCarne ? `<button onclick="fxPagarPF('${pa}','Carnê-leão (DARF 0190)')">Registrar DARF do carnê-leão</button>` : ''}</div>
+   <div class="sub" style="margin-top:8px">Estimativa pela tabela mensal de 2026 com a redução da Lei 15.270/2025; o valor oficial é o do Carnê-Leão Web.</div></div>
+  <div class="card"><h2>Ano de ${pa.slice(0, 4)} até agora</h2><dl class="info">
+   <div><dt>Recebido no CPF</dt><dd>${money(Y.rend)} <span class="sub">(${fxPct(Y.rend / FX_NANO)} do limite do nanoempreendedor)</span></dd></div>
+   <div><dt>IR no ajuste anual (estimado)</dt><dd><b>${Y.saldo >= 0 ? 'a pagar ' + money(Y.saldo) : 'a restituir ' + money(-Y.saldo)}</b></dd></div></dl>
+   <div class="acts" style="margin-top:10px"><button onclick="st.ftab='ano';render()">Ver resumo do ano</button></div></div></div>`;
+}
+function fxVAnoPF() {
+  const ano = st.fano, Y = fxAnoPF(ano), P = fxP();
+  const anos = [...new Set([todayStr().slice(0, 4), ...fxL().map(f => (f.data || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+  return `<div class="filters"><select onchange="st.fano=this.value;render()">${anos.map(a => opt(a, ano)).join('')}</select><button onclick="fxCsv('${ano}')">⬇ Livro-caixa ${ano} (Excel)</button><button onclick="fxAgendaPF('${ano}')">📅 Criar agenda fiscal de ${ano}</button><button onclick="fxAgendaPF('${+ano + 1}')">📅 Agenda de ${+ano + 1}</button></div>
+  <div class="stats"><div class="stat ok"><b>${money(Y.rend)}</b><span>Recebido no CPF em ${ano}</span></div>
+  <div class="stat ${Y.rend > FX_NANO ? 'bad' : ''}"><b>${fxPct(Y.rend / FX_NANO)}</b><span>do limite do nanoempreendedor (${money(FX_NANO)})</span></div>
+  <div class="stat ${Y.saldo > 0 ? 'bad' : ''}"><b>${money(Math.abs(Y.saldo))}</b><span>IR no ajuste anual: ${Y.saldo >= 0 ? 'a pagar' : 'a restituir'} (estimado)</span></div>
+  <div class="stat"><b>${money(Y.cbsPago)}</b><span>CBS/IBS pagos no ano</span></div></div>
+  ${Y.soc ? `<div class="banner">📈 <b>Avaliar abrir a sociedade:</b> recebido em ${ano} (${money(Y.rend)}) + honorários a receber previstos para ${+ano + 1} (${money(Y.aRec)}) passam de ${money(FX_SOC_LIM)}.</div>` : ''}
+  <div class="card"><h2>Mês a mês – ${ano}</h2>${Y.M.length ? tabelaRel(['Mês', 'Recebido', 'CBS/IBS', 'Situação', 'IR retido', 'Pessoa física', 'Carnê-leão', 'INSS (GPS)', 'Situação'],
+    [...Y.M.map(x => [`<a href="javascript:st.ftab='resumo';st.fpa='${x.k}';render()">${fxMesTxt(x.k)}</a>`, money(x.rec), x.aplicaCbs ? money(x.cbsIbs) : '—', x.aplicaCbs ? fxSt(x.pgCbs, x.venCbs, x.cbsIbs) : '', money(x.irRet), money(x.recPF), money(x.carne), money(x.inss), fxSt(x.pgInss, x.venInss, x.inss)]),
+    ['<b>Total</b>', `<b>${money(Y.rend)}</b>`, `<b>${money(Y.cbsDevido)}</b>`, '', `<b>${money(Y.irRet)}</b>`, '', '', '', '']], [1, 2, 4, 5, 6, 7]) : '<div class="empty">Nenhum mês de atividade neste ano.</div>'}</div>
+  <div class="card"><h2>Imposto de Renda do ano ${ano} – estimativa do ajuste anual</h2><dl class="info">
+   <div><dt>Rendimentos tributáveis (recebido no CPF)</dt><dd>${money(Y.rend)}</dd></div>
+   <div><dt>Livro-caixa dedutível</dt><dd>${money(Y.ded)}</dd></div>
+   <div><dt>INSS pago (previdência oficial)</dt><dd>${money(Y.inssPago)}</dd></div>
+   <div><dt>Imposto devido (tabela anual + redução da Lei 15.270/2025)</dt><dd>${money(Y.irDev)} <span class="sub">(declaração ${Y.modelo}, a mais vantajosa)</span></dd></div>
+   <div><dt>(−) IR retido nas RPVs</dt><dd>${money(Y.irRet)}</dd></div>
+   <div><dt>(−) Carnê-leão pago</dt><dd>${money(Y.carnePago)}</dd></div>
+   <div><dt>Resultado</dt><dd><b>${Y.saldo >= 0 ? 'a pagar ' + money(Y.saldo) : 'a restituir ' + money(-Y.saldo)}</b></dd></div></dl>
+   <div class="sub" style="margin-top:8px">Considera só o que está no Fiscal. Outros rendimentos (salário, aluguéis), dependentes e despesas médicas mudam o resultado.</div></div>`;
+}
+function fxVCaixaPF() {
+  let h = fxVCaixa();
+  // marca dedutível nas despesas
+  return h.replace(/(<a href="javascript:edit\('fiscal','([^']+)'\)">)/g, (m0, a, id) => { const f = fxL().find(x => x.id === id); return f && f.tipo === 'Despesa' && f.dedutivel ? '<span class="tag g" title="Dedutível no carnê-leão">ded.</span> ' + a : f && f.tipo === 'Receita' && f.origem ? `<span class="tag" title="${esc(f.origem)}">${f.origem === FXO_RPV ? 'RPV' : f.origem === FXO_REP ? 'repasse' : 'PF'}</span> ` + a : a });
+}
+const _fxVImpSoc = fxVImp;
+fxVImp = function () {
+  if (!fxPF()) return _fxVImpSoc();
+  const c = fxCfg(), L = fxPendHon();
+  if (!c.pfInicio) return '<div class="card empty">Informe primeiro a data de início do CNPJ técnico em <a href="javascript:st.ftab=\'cfg\';render()">Ajustes</a>. Só os honorários recebidos a partir dessa data aparecem aqui.</div>';
+  return `<div class="card"><h2>Honorários recebidos desde ${fd(c.pfInicio)} ainda fora do Fiscal</h2><div class="sub" style="margin-bottom:10px">Entram como receita do CPF, com a origem preenchida (RPV/precatório ou cliente pessoa física) e o IR retido. Para cada um, o ERMS cria a tarefa "Emitir nota fiscal".</div>
+  ${L.length ? `<div class="acts" style="margin-bottom:10px"><button class="pri" onclick="fxImportarTodos()">Lançar todos (${L.length})</button></div>` + tabelaRel(['Recebido em', 'Cliente', 'Descrição', 'Origem', 'Sua parte (bruta)', 'IR retido', ''], L.map(h => { const b = fxBrutoHon(h), ir = irDe(h); return [fd(h.dataPagamento), esc(nomeP(h.pessoaId)), `${esc(h.descricao || h.tipo || '')}<div class="sub">${esc(h.tipo || '')}</div>`, h.forma === 'RPV / Precatório' ? 'RPV/precatório' : 'Cliente PF', money(b), money(ir > 0 ? b * ir / 100 : 0), `<button onclick="fxImportarUm('${h.id}')">Lançar</button> <button onclick="fxIgnorar('${h.id}')">Não entra</button>`] }), [4, 5]) : '<div class="empty">Tudo em dia: nenhum honorário recebido pendente.</div>'}</div>`;
+};
+fxImportarTodos = function () { if (bloqueado()) return; const L = fxPendHon(); if (!L.length) return; if (!confirm(`Lançar ${L.length} honorário(s) recebido(s) como receita${fxPF() ? ' do CPF' : ' da sociedade'}?`)) return; let n = 0; L.forEach(h => n += fxImportar(h.id)); save(); render(); toast(n + ' receita(s) lançada(s).') };
+/* Ajustes: regime + campos da pessoa física (os da sociedade ficam guardados) */
+const _fxVCfgSoc = fxVCfg;
+fxVCfg = function () {
+  const c = fxCfg(), P = fxP(), pf = fxPF(), mn = v => v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 }), pc = v => String(v).replace('.', ',');
+  const reg = `<div class="card"><h2>Regime</h2><form onsubmit="event.preventDefault()"><label class="fld"><span>Modo de tributação</span><select onchange="fxMudarRegime(this.value)">${opt('pf', pf ? 'pf' : 'sociedade', 'Pessoa física – CNPJ técnico (padrão)')}${opt('sociedade', pf ? 'pf' : 'sociedade', 'Sociedade – Simples Nacional')}</select></label></form></div>`;
+  if (!pf) return reg + _fxVCfgSoc();
+  return reg + `<div class="card"><h2>Pessoa física – CNPJ técnico</h2><form class="grid" onsubmit="event.preventDefault();fxSalvarCfgPF(this)">
+  <label class="fld"><span>Data de início do CNPJ técnico</span><input type="date" name="pfInicio" value="${esc(c.pfInicio || '')}"></label>
+  <label class="fld"><span>Número do CNPJ técnico</span><input name="pfCnpj" value="${esc(c.pfCnpj || '')}" placeholder="00.000.000/0001-00"></label>
+  <label class="fld"><span>Alíquota da CBS (%)</span><input name="cbsPct" inputmode="decimal" value="${pc(P.cbs)}"></label>
+  <label class="fld"><span>Alíquota do IBS (%)</span><input name="ibsPct" inputmode="decimal" value="${pc(P.ibs)}"></label>
+  <label class="fld"><span>CBS/IBS a partir de (mês)</span><input type="month" name="cbsDesde" value="${esc(P.desde)}"></label>
+  <label class="fld"><span>Dia de vencimento da CBS/IBS (conferir)</span><input name="cbsDia" inputmode="numeric" value="${P.dia}"></label>
+  <label class="fld chk w2"><input type="checkbox" name="reducao30" ${P.red ? 'checked' : ''}> Redução de 30% para a advocacia (multiplica CBS/IBS por 0,7)</label>
+  <label class="fld"><span>Base do INSS (contribuinte individual)</span><input name="inssBase" inputmode="decimal" value="${P.base === 'teto' ? 'teto' : mn(P.base)}" placeholder="teto"></label>
+  <label class="fld"><span>Teto do INSS do ano</span><input name="tetoInss" inputmode="decimal" value="${mn(P.teto)}"></label>
+  <label class="fld"><span>Código da GPS</span><input name="gpsCodigo" value="${esc(P.gps)}"></label>
+  <div class="mfoot w2"><span class="grow"></span><button class="pri" type="submit">Salvar ajustes</button></div></form></div>
+  <div class="card"><h2>Como o ERMS calcula (pessoa física)</h2><div class="sub" style="line-height:1.6">
+  • <b>CBS/IBS:</b> receita do mês × (CBS + IBS)${P.red ? ' × 0,7 (redução de 30% da advocacia)' : ''}, a partir de ${fxMesTxt(P.desde)}. As alíquotas de 2027 ainda podem mudar: confira e ajuste aqui.<br>
+  • <b>INSS:</b> 20% sobre a base escolhida (no máximo o teto), GPS código ${esc(P.gps)}, vencimento dia 15 do mês seguinte.<br>
+  • <b>IR retido:</b> 3% nas RPVs/precatórios (puxado dos Honorários); abate no ajuste anual.<br>
+  • <b>Carnê-leão:</b> só para receitas pagas diretamente por cliente pessoa física; base = receita − livro-caixa dedutível − INSS; tabela mensal de 2026 com a redução da Lei 15.270/2025; vence no último dia útil do mês seguinte.<br>
+  • <b>Ajuste anual:</b> tabela anual com a redução da Lei 15.270/2025, comparando declaração completa e simplificada, menos IR retido e carnê-leão pagos.<br>
+  • <b>Nanoempreendedor:</b> alerta acima de ${money(FX_NANO)} recebidos no ano. <b>Sociedade:</b> alerta quando o recebido no ano + o previsto para o ano seguinte passa de ${money(FX_SOC_LIM)}.</div></div>`;
+};
+function fxMudarRegime(v) { if (bloqueado()) return; const c = fxCfg(); c.regime = v; c._m = new Date().toISOString(); st.ftab = 'cfg'; save(); render(); toast(v === 'sociedade' ? 'Modo Sociedade (Simples Nacional).' : 'Modo Pessoa física (CNPJ técnico).') }
+function fxSalvarCfgPF(frm) {
+  if (bloqueado()) return; const c = fxCfg(), E = frm.elements, pn = s => { const v = parseMoney(s); return v === '' ? '' : v };
+  c.pfInicio = E.pfInicio.value; c.pfCnpj = E.pfCnpj.value.trim(); c.cbsPct = pn(E.cbsPct.value); c.ibsPct = pn(E.ibsPct.value); c.cbsDesde = E.cbsDesde.value || '2027-01';
+  c.cbsDia = Math.min(28, Math.max(1, parseInt(E.cbsDia.value) || 20)); c.reducao30 = E.reducao30.checked;
+  const b = E.inssBase.value.trim(); c.inssBase = !b || /teto/i.test(b) ? 'teto' : parseMoney(b); c.tetoInss = parseMoney(E.tetoInss.value) || 8475.55; c.gpsCodigo = E.gpsCodigo.value.trim() || '1007';
+  c._m = new Date().toISOString(); save(); render(); toast('Ajustes fiscais salvos.');
+}
+/* tela principal: escolhe o modo */
+{
+  const _vf = VIEWS.fiscal;
+  VIEWS.fiscal = function () {
+    if (SESSAO || !fxPF()) return _vf.apply(this, arguments);
+    const t = todayStr(), c = fxCfg(); st.fpa = st.fpa || t.slice(0, 7); st.fano = st.fano || t.slice(0, 4);
+    const T = [['resumo', 'Resumo do mês'], ['ano', 'Resumo do ano'], ['caixa', 'Livro-caixa'], ['imp', 'Importar honorários', fxPendHon().length], ['cfg', 'Ajustes']];
+    let h = `<div class="top"><div><h1>Fiscal</h1><div class="sub">Pessoa física${c.pfCnpj ? ' · CNPJ técnico ' + esc(c.pfCnpj) : ' com CNPJ técnico'}</div></div><div class="acts"><button class="pri" onclick="fxNovo('Receita')">+ Receita</button><button onclick="fxNovo('Despesa')">+ Despesa</button></div></div>
+    <div class="tabs">${T.map(([k, l, n]) => `<button class="${st.ftab === k ? 'on' : ''}" onclick="st.ftab='${k}';render()">${l}${n ? ` <span class="tag y">${n}</span>` : ''}</button>`).join('')}</div>`;
+    h += st.ftab === 'resumo' ? fxVResumoPF() : st.ftab === 'ano' ? fxVAnoPF() : st.ftab === 'caixa' ? fxVCaixaPF() : st.ftab === 'imp' ? fxVImp() : fxVCfg();
+    return h + `<div class="sub" style="margin-top:14px">Valores estimados pelo ERMS para conferência. Os valores oficiais são os do Carnê-Leão Web, da guia da CBS/IBS e da GPS. Alíquotas e datas editáveis em Ajustes.</div>`;
+  };
+}
+/* no modo sociedade, o seletor de regime também aparece em Ajustes */
 
 render();initDropbox();
 </script>
