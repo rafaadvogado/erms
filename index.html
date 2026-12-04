@@ -836,6 +836,7 @@ async function sincronizar(forcarRender) {
       const remoto = await dbxBaixar('/dados.json');
       const rem = remoto ? fixDb(JSON.parse(remoto.texto)) : null;
       marcarAlteracoes(db);
+      const dbInicio = JSON.stringify(db);   // para detectar o que for salvo aqui enquanto a sincronização está a caminho
       let m = mesclar(db, rem);
       // pacotes da caixa de entrada
       let lista = [];
@@ -855,6 +856,9 @@ async function sincronizar(forcarRender) {
         try { await dbxEnviar('/dados.json', JSON.stringify(m), remoto && remoto.rev) }
         catch (e) { if (e.code === 409) continue; throw e }
       }
+      // alterações feitas neste aparelho durante a sincronização (ex.: andamento salvo agora) não podem se perder:
+      // entram por cima do resultado e são enviadas na próxima rodada
+      if (JSON.stringify(db) !== dbInicio) { marcarAlteracoes(db); m = mesclar(db, m); syncDeNovo = true }
       const mudouLocal = JSON.stringify(db) !== JSON.stringify(m);
       db = m; fotografar(db);
       try { localStorage.setItem(KEY, JSON.stringify(db)) } catch (e) { }
@@ -947,7 +951,7 @@ VIEWS.config = () => `<div class="top"><div><h1>Backup e ajustes</h1><div class=
 <p class="sub">Restaurar substitui os dados em todos os aparelhos. Use só se precisar voltar a uma cópia anterior.</p></div>
 <div class="card"><h2>Planilhas (Excel)</h2><div class="acts">${['processos', 'pessoas', 'conversas', 'prazos', 'leads', 'honorarios'].map(c => `<button onclick="csv('${c}')">⬇ ${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div></div>
 <div class="card"><h2>Instalar o app</h2><p class="sub"><b>Windows:</b> no Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ → "Instalar ERMS").<br><b>iPhone:</b> no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</p></div>
-<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 01/12 10:25 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
+<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 04/12 09:00 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
 importar = function (f) {
   if (!f) return; const r = new FileReader();
   r.onload = () => {
