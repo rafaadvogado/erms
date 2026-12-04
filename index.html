@@ -467,7 +467,7 @@ VIEWS.painel=()=>{
  const ult=[...db.conversas].filter(c=>c.pessoaId).sort(by('dataHora')).reverse().slice(0,4);
  const novid=db.andamentos.filter(a=>a.data>=addDays(t,-7)).sort(by('data')).reverse();
  const ativos=db.processos.filter(p=>!p.status||p.status==='Ativo'||p.status==='Suspenso').length;
- let h=`<div class="top"><div><h1>${saud()}</h1><div class="sub">${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div></div><div class="acts"><button class="big" onclick="registrarIntimacao()">📋 Registrar intimação</button><button onclick="novo('prazos')">📅 Novo prazo</button><button onclick="novo('leads')">🎯 Novo lead</button></div></div>`;
+ let h=`<div class="top"><div><h1>${saud()}</h1><div class="sub">${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div></div></div>`;
  h+=backupBanner();
  h+=`<div class="stats"><div class="stat ${db.prazos.some(p=>!p.feito&&p.data<t)?'bad':''}" onclick="go('prazos')"><b>${db.prazos.filter(p=>!p.feito&&p.data<=w).length}</b><span>Prazos até 7 dias</span></div><div class="stat" onclick="go('leads')"><b>${db.leads.filter(aberto).length}</b><span>Leads em aberto</span></div><div class="stat ${atras.length?'bad':''}" onclick="st.hs='atr';go('honorarios')"><b>${money(sum(atras))}</b><span>Honorários em atraso</span></div></div>`;
  h+=`<div class="cols"><div class="card"><h2>📅 Prazos e compromissos (atrasados e próximos 7 dias)</h2>${pz.map(prazoItem).join('')||'<div class="empty">Nada pendente nos próximos 7 dias.</div>'}</div><div class="card"><h2>📞 Retornos prometidos a clientes</h2>${rt.map(retornoItem).join('')||'<div class="empty">Nenhum retorno pendente. Ao registrar uma conversa, informe "Retornar ao cliente em" e ela aparece aqui.</div>'}</div></div>`;
@@ -951,7 +951,7 @@ VIEWS.config = () => `<div class="top"><div><h1>Backup e ajustes</h1><div class=
 <p class="sub">Restaurar substitui os dados em todos os aparelhos. Use só se precisar voltar a uma cópia anterior.</p></div>
 <div class="card"><h2>Planilhas (Excel)</h2><div class="acts">${['processos', 'pessoas', 'conversas', 'prazos', 'leads', 'honorarios'].map(c => `<button onclick="csv('${c}')">⬇ ${c[0].toUpperCase() + c.slice(1)}</button>`).join('')}</div></div>
 <div class="card"><h2>Instalar o app</h2><p class="sub"><b>Windows:</b> no Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ → "Instalar ERMS").<br><b>iPhone:</b> no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</p></div>
-<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 04/12 09:26 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
+<div class="card"><h2>Este aparelho</h2><p class="sub">Versão do app: 04/12 09:27 · ERMS – sistema desenvolvido por Rafael de Mello Souza</p><button class="danger" onclick="apagarTudo()">Limpar os dados deste aparelho e baixar de novo do Dropbox</button></div>`;
 importar = function (f) {
   if (!f) return; const r = new FileReader();
   r.onload = () => {
