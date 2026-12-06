@@ -126,5 +126,6 @@ def carrossel(post, saida):
 
 if __name__ == '__main__':
     post = json.load(open(sys.argv[1], encoding='utf-8'))
-    print('\n'.join(render(post, sys.argv[2])))   # carrossel desativado (função carrossel() mantida, sem uso)
-    print('AVISO: desde 12/11/2026 o Dr. Rafael NÃO quer carrossel. Entregue o VÍDEO de notícia para Reels (gerar_video.py) e o story.png.')
+    print('\n'.join(render(post, sys.argv[2])))
+    # 06/12/2026: o Dr. Rafael voltou a querer o CARROSSEL para o Instagram (junto com o vídeo para Reels/Shorts/TikTok)
+    print('\n'.join(carrossel(post, sys.argv[2])))
