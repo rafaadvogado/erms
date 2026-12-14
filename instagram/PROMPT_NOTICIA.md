@@ -10,3 +10,14 @@ NOTÍCIA DO DIA – roteiro (reconstruído em 06/12/2026; cópia em erms/instagr
    - Instagram: priorizar CARROSSEL (feed.png + slides) além do Reels; primeira linha da legenda = gancho com pergunta ("Você recebe do INSS?"); legenda curta; 3–5 hashtags; sugerir enquete/caixa de perguntas no story; responder comentários na 1ª hora.
    - YouTube Shorts: manter título com palavra-chave + #Shorts e link na descrição.
    - TikTok: legenda curta com pergunta + 3–4 hashtags.
+
+
+
+NOTA: PEC 26/2026 (RPV/precatório) JÁ PUBLICADA em 10/12/2026 à noite (adiantada a pedido do Dr. Rafael). Em 11/12 escolher OUTRO tema. Só voltar à PEC 26 se houver fato novo (ex.: tramitação/votação na Câmara, mudança no texto).
+
+
+NOTA: EC 143/2026 (ex-PEC 26) publicada em 14/12/2026 (notícia completa). Só voltar ao tema com fato novo (liminar/decisão do STF na ADI da OAB, incidentes de conformidade instaurados pela União até ~12/01/2027, regulamentação do CNJ).
+
+ENTREGA DAS LEGENDAS (pedido do Dr. Rafael, 14/12): além do SendUserMessage, entregar SEMPRE as legendas pelo cartão com botão de copiar (ferramenta mcp__widgets__message_compose_v1, kind "other"), uma variante por plataforma: "Instagram", "YouTube título", "YouTube descrição", "TikTok", "Story (enquete)". Se a ferramenta não estiver disponível (execução agendada sem o app aberto), mandar cada legenda em bloco de código separado (```), que também tem botão de copiar.
+
+NARRAÇÃO (14/12): o gerar_video.py narra o vídeo automaticamente com a voz Piper (pt-BR) se o modelo existir em /home/claude/tts. Se a pasta tiver sumido, reinstalar: pip install --break-system-packages piper-tts e baixar https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx (+ .onnx.json) para /home/claude/tts. Voz padrão: faber (trocar com env VOZ=pt_BR-cadu-medium). Lembrar o Dr. Rafael de marcar "conteúdo de IA" ao postar.

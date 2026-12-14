@@ -81,7 +81,7 @@ def png(html_txt, destino):
 
 
 VOZ_DIR = os.environ.get('VOZ_DIR', '/home/claude/tts')
-TROCAS = [(r'\bEC\s*(\d+)', r'Emenda Constitucional \1'), (r'\bRPVs\b', 'érre pê vês'), (r'\bRPV\b', 'érre pê vê'),
+TROCAS = [(r'\b[Aa]o INSS\b', 'para o INSS'), (r'\bEC\s*(\d+)', r'Emenda Constitucional \1'), (r'\bRPVs\b', 'érre pê vês'), (r'\bRPV\b', 'érre pê vê'),
           (r'\bINSS\b', 'í ene ésse ésse'), (r'\bSTF\b', 'ésse tê éfe'), (r'\bSTJ\b', 'ésse tê jota'), (r'\bOAB\b', 'ó á bê'),
           (r'\bBPC\b', 'bê pê cê'), (r'\bTNU\b', 'tê ene u'), (r'\bCNIS\b', 'cenís'), (r'\bDOU\b', 'Diário Oficial'),
           (r'(\d+)\s*[x×]\s*(\d+)', r'\1 a \2'), (r'\bnº\s*', 'número '), (r'§+\s*', 'parágrafo '), (r'R\$\s*([\d.,]+)', r'\1 reais')]
