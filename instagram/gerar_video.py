@@ -80,6 +80,39 @@ def png(html_txt, destino):
     os.unlink(f.name)
 
 
+VOZ_DIR = os.environ.get('VOZ_DIR', '/home/claude/tts')
+TROCAS = [(r'\bEC\s*(\d+)', r'Emenda Constitucional \1'), (r'\bRPVs\b', 'érre pê vês'), (r'\bRPV\b', 'érre pê vê'),
+          (r'\bINSS\b', 'í ene ésse ésse'), (r'\bSTF\b', 'ésse tê éfe'), (r'\bSTJ\b', 'ésse tê jota'), (r'\bOAB\b', 'ó á bê'),
+          (r'\bBPC\b', 'bê pê cê'), (r'\bTNU\b', 'tê ene u'), (r'\bCNIS\b', 'cenís'), (r'\bDOU\b', 'Diário Oficial'),
+          (r'(\d+)\s*[x×]\s*(\d+)', r'\1 a \2'), (r'\bnº\s*', 'número '), (r'§+\s*', 'parágrafo '), (r'R\$\s*([\d.,]+)', r'\1 reais')]
+MESES_N = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro']
+
+
+def falar(txt):
+    import re
+    txt = txt.replace('\u00a0', ' ')
+    txt = re.sub(r'\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b', lambda m: f"{int(m.group(1))} de {MESES_N[int(m.group(2))-1]}" + (f" de {m.group(3)}" if m.group(3) else ''), txt)
+    for a, b in TROCAS:
+        txt = re.sub(a, b, txt)
+    return txt
+
+
+def narrar(textos, tmp):
+    """Gera um .wav por etapa com a voz Piper; devolve [(caminho, duração)] ou None se a voz não existir."""
+    modelo = os.path.join(VOZ_DIR, os.environ.get('VOZ', 'pt_BR-faber-medium') + '.onnx')
+    if not os.path.exists(modelo):
+        return None
+    res = []
+    for i, tx in enumerate(textos):
+        w = os.path.join(tmp, f'a{i}.wav')
+        subprocess.run([sys.executable, '-m', 'piper', '-m', modelo, '-f', w], input=falar(tx).encode(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        d = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', w],
+                                 capture_output=True, text=True).stdout.strip())
+        res.append((w, d))
+    return res
+
+
 def render(post, saida):
     os.makedirs(saida, exist_ok=True)
     tmp = tempfile.mkdtemp()
@@ -88,6 +121,12 @@ def render(post, saida):
     for i, p in enumerate(pontos, 1):
         etapas.append((i, False, max(3.2, min(6.5, len(p) / 15 + 1.2))))  # tempo de leitura
     etapas.append((len(pontos), True, 4.0))
+    falas = None
+    if post.get('voz', True):
+        textos = [post.get('titulo', '')] + list(pontos) + [post.get('fala_final', 'Leia a notícia completa no site rafaelmsouza.adv.br.')]
+        falas = narrar(textos, tmp)
+        if falas:
+            etapas = [(k, fim, max(dur, falas[n][1] + 0.7)) for n, (k, fim, dur) in enumerate(etapas)]
     imgs = []
     for n, (k, fim, dur) in enumerate(etapas):
         p = os.path.join(tmp, f'q{n}.png')
@@ -104,8 +143,19 @@ def render(post, saida):
         ant = f'[v{i}]'
     filtros.append(f'{ant}format=yuv420p[out]')
     out = os.path.join(saida, 'video.mp4')
-    cmd += ['-filter_complex', ';'.join(filtros), '-map', '[out]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-            '-r', '30', '-movflags', '+faststart', out]
+    mapa = ['-map', '[out]']
+    if falas:
+        nv, ini = len(imgs), 0.0
+        for w, _ in falas:
+            cmd += ['-i', w]
+        for i, (w, _) in enumerate(falas):
+            ms = int((ini + (0.35 if i else 0.25)) * 1000)
+            filtros.append(f'[{nv + i}:a]aresample=44100,adelay={ms}|{ms}[a{i}]')
+            ini += imgs[i][1]
+        filtros.append(''.join(f'[a{i}]' for i in range(len(falas))) + f'amix=inputs={len(falas)}:normalize=0,loudnorm=I=-16:TP=-1.5[aout]')
+        mapa += ['-map', '[aout]', '-c:a', 'aac', '-b:a', '160k']
+    cmd += ['-filter_complex', ';'.join(filtros)] + mapa + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+            '-r', '30', '-movflags', '+faststart', '-shortest' if not falas else '-y', out]
     subprocess.run(cmd, check=True)
     # capa (primeiro quadro com todos os pontos) para usar como miniatura, se quiser
     capa = os.path.join(saida, 'capa.png')
