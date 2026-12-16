@@ -152,8 +152,8 @@ def render(post, saida):
             ms = int((ini + (0.35 if i else 0.25)) * 1000)
             filtros.append(f'[{nv + i}:a]aresample=44100,adelay={ms}|{ms}[a{i}]')
             ini += imgs[i][1]
-        filtros.append(''.join(f'[a{i}]' for i in range(len(falas))) + f'amix=inputs={len(falas)}:normalize=0,loudnorm=I=-16:TP=-1.5[aout]')
-        mapa += ['-map', '[aout]', '-c:a', 'aac', '-b:a', '160k']
+        filtros.append(''.join(f'[a{i}]' for i in range(len(falas))) + f'amix=inputs={len(falas)}:normalize=0,loudnorm=I=-16:TP=-1.5,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[aout]')
+        mapa += ['-map', '[aout]', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2']
     cmd += ['-filter_complex', ';'.join(filtros)] + mapa + ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
             '-r', '30', '-movflags', '+faststart', '-shortest' if not falas else '-y', out]
     subprocess.run(cmd, check=True)
