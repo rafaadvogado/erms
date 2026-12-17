@@ -2724,7 +2724,7 @@ function fxVResumoPF() {
   <div class="card"><h2>INSS – contribuinte individual</h2><dl class="info">
    <div><dt>Base</dt><dd>${money(m.inssBase)}<span class="sub">${fxInssBaseTxt(m)}</span></dd></div>
    <div><dt>20% – GPS código ${esc(P.gps)}</dt><dd><b>${money(m.inss)}</b> ${fxSt(m.pgInss, m.venInss, m.inss)}</dd></div></dl>
-   <div class="acts" style="margin-top:10px">${m.pgInss ? '' : `<button onclick="fxPagarPF('${pa}','GPS INSS (contribuinte individual)')">Registrar pagamento</button>`}</div></div></div>
+   <div class="acts" style="margin-top:10px">${m.pgInss || !(m.inss > 0) ? '' : `<button onclick="fxPagarPF('${pa}','GPS INSS (contribuinte individual)')">Registrar pagamento</button>`}</div></div></div>
   <div class="cols"><div class="card"><h2>IR do mês</h2><dl class="info">
    <div><dt>IR retido na fonte (RPV/precatório)</dt><dd>${money(m.irRet)} <span class="sub">– abate no ajuste anual</span></dd></div>
    <div><dt>Receitas de clientes pessoa física (carnê-leão)</dt><dd>${money(m.recPF)}</dd></div>
