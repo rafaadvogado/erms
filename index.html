@@ -2557,9 +2557,11 @@ const fxIniPF = () => (fxCfg().pfInicio || '').slice(0, 7);
 function fxP() {   // parâmetros do modo pessoa física, com padrões
   const c = fxCfg(), num = (v, d) => (v === '' || v == null || isNaN(+v)) ? d : +v;
   return { cbs: num(c.cbsPct, 8.8), ibs: num(c.ibsPct, 0.1), red: c.reducao30 !== false, desde: c.cbsDesde || '2027-01', dia: Math.min(28, Math.max(1, num(c.cbsDia, 20))),
-    teto: +c.tetoInss || 8475.55, base: c.inssBase === '' || c.inssBase == null || c.inssBase === 'teto' ? 'teto' : +c.inssBase, gps: c.gpsCodigo || '1007' };
+    teto: +c.tetoInss || 8475.55, salMin: +c.salMin || 1621, base: c.inssBase === '' || c.inssBase == null || c.inssBase === 'receita' ? 'receita' : c.inssBase === 'teto' ? 'teto' : +c.inssBase, gps: c.gpsCodigo || '1007' };
 }
-const fxInssBase = () => { const p = fxP(); return p.base === 'teto' ? p.teto : Math.min(p.teto, +p.base || 0) };
+// base do INSS: 'receita' = valor recebido no mês (mínimo de 1 salário mínimo, máximo o teto; sem receita no mês, sem contribuição), 'teto' ou um valor fixo
+const fxInssBase = (rec = 0) => { const p = fxP(); if (p.base === 'receita') return rec > 0 ? fxR2(Math.min(p.teto, Math.max(rec, p.salMin))) : 0; return p.base === 'teto' ? p.teto : Math.min(p.teto, +p.base || 0) };
+const fxInssBaseTxt = m => { const p = fxP(); return p.base === 'teto' ? ' (teto)' : p.base === 'receita' ? (m.rec > 0 ? (m.rec < p.salMin ? ' (receita do mês abaixo do salário mínimo: base mínima)' : m.rec > p.teto ? ' (receita do mês acima do teto: limitada ao teto)' : ' (receita do mês)') : ' (sem receita no mês)') : ' (valor fixo)' };
 function fxUtilDepois(s) { let d = parseD(s); const ok = x => { const w = x.getDay(); return w && w !== 6 && !FER_NAC.has(isoD(x)) }; while (!ok(d)) d.setDate(d.getDate() + 1); return isoD(d) }
 const fxUltimoUtil = k => fxUtilAntes(isoD(new Date(+k.slice(0, 4), +k.slice(5, 7), 0, 12)));
 const fxOrigem = f => f.origem || FXO_PF;
@@ -2574,11 +2576,11 @@ function fxMesPF(k) {
   const irRet = R.reduce((s, f) => s + (+f.irRetido || 0), 0);
   const recPF = R.filter(f => fxOrigem(f) === FXO_PF).reduce((s, f) => s + (+f.valor || 0), 0);
   const ded = fxL().filter(f => f.tipo === 'Despesa' && f.dedutivel && (f.data || '').startsWith(k)).reduce((s, f) => s + (+f.valor || 0), 0);
-  const inss = fxR2(fxInssBase() * .2), nx = fxMes(k, 1);
+  const inssBase = fxInssBase(rec), inss = fxR2(inssBase * .2), nx = fxMes(k, 1);
   const baseCL = Math.max(0, recPF - Math.min(ded, recPF) - (recPF > 0 ? inss : 0)), carne = recPF > 0 ? fxR2(fxIRm(baseCL, Math.max(0, recPF - Math.min(ded, recPF)))) : 0;
   const pg = cat => fxPagoCat(k, cat).reduce((s, f) => s + (+f.valor || 0), 0);
   return { k, rec, cbs: fxR2(cb.cbs), ibs: fxR2(cb.ibs), cbsIbs: fxR2(cb.cbs + cb.ibs), aplicaCbs: k >= P.desde, venCbs: fxUtilAntes(nx + '-' + pad(P.dia)), pgCbs: pg('CBS/IBS'),
-    irRet: fxR2(irRet), inss, venInss: fxUtilDepois(nx + '-15'), pgInss: pg('GPS INSS (contribuinte individual)'), recPF, ded, baseCL, carne, venCarne: fxUltimoUtil(nx), pgCarne: pg('Carnê-leão (DARF 0190)') };
+    irRet: fxR2(irRet), inssBase, inss, venInss: fxUtilDepois(nx + '-15'), pgInss: pg('GPS INSS (contribuinte individual)'), recPF, ded, baseCL, carne, venCarne: fxUltimoUtil(nx), pgCarne: pg('Carnê-leão (DARF 0190)') };
 }
 function fxAnoPF(ano) {
   const ini = fxIniPF(), hoje = todayStr().slice(0, 7), M = [];
@@ -2624,7 +2626,7 @@ function fxAlertasPF(pa) {
 function fxTarefasMesPF(k, N, ids, exc, agora) {
   const P = fxP(), nx = fxMes(k, 1), m = fxMesPF(k);
   const add = (id, data, titulo, obs) => { if (ids.has(id) || exc[id]) return; ids.add(id); N.push({ id, tipo: 'Tarefa', data, titulo, obs, feito: false, criado: agora, fiscal: 1, conferir: true }) };
-  add(`fx-pf-${k}-gps`, fxUtilDepois(nx + '-15'), `Fiscal: GPS do INSS (código ${P.gps}) de ${fxMesTxt(k)}`, `Contribuinte individual: 20% sobre ${money(fxInssBase())} = ${money(m.inss)}. Vencimento dia 15 (se não for dia útil, no dia útil seguinte). Depois, registre o pagamento no Fiscal. Conferir a data.`);
+  if (m.inss > 0) add(`fx-pf-${k}-gps`, fxUtilDepois(nx + '-15'), `Fiscal: GPS do INSS (código ${P.gps}) de ${fxMesTxt(k)}`, `Contribuinte individual: 20% sobre ${money(m.inssBase)}${fxInssBaseTxt(m)} = ${money(m.inss)}, estimado com as receitas lançadas até agora; confira no fechamento do mês. Vencimento dia 15 (se não for dia útil, no dia útil seguinte). Depois, registre o pagamento no Fiscal. Conferir a data.`);
   if (k >= P.desde) add(`fx-pf-${k}-cbs`, fxUtilAntes(nx + '-' + pad(P.dia)), `Fiscal: apurar e pagar CBS/IBS de ${fxMesTxt(k)}`, `Estimativa do ERMS na aba Fiscal (receita × alíquotas${P.red ? ' × 0,7 pela redução da advocacia' : ''}). Conferir data e valor oficiais.`);
   if (m.recPF > 0) add(`fx-pf-${k}-carne`, fxUltimoUtil(nx), `Fiscal: carnê-leão de ${fxMesTxt(k)} (receitas de clientes pessoa física)`, `Lançar no Carnê-Leão Web (e-CAC) as receitas de pessoa física do mês (${money(m.recPF)}) e as despesas do livro-caixa; pagar o DARF (código 0190) até o último dia útil do mês seguinte. Conferir a data.`);
 }
@@ -2720,7 +2722,7 @@ function fxVResumoPF() {
    <div class="acts" style="margin-top:10px">${m.pgCbs || !(m.cbsIbs > 0) ? '' : `<button onclick="fxPagarPF('${pa}','CBS/IBS')">Registrar pagamento</button>`}</div>`
    : `<div class="empty">A cobrança de CBS/IBS está configurada para começar em ${fxMesTxt(P.desde)}. Ajuste em <a href="javascript:st.ftab='cfg';render()">Ajustes</a>.</div>`}</div>
   <div class="card"><h2>INSS – contribuinte individual</h2><dl class="info">
-   <div><dt>Base</dt><dd>${money(fxInssBase())}${P.base === 'teto' ? ' (teto)' : ''}</dd></div>
+   <div><dt>Base</dt><dd>${money(m.inssBase)}<span class="sub">${fxInssBaseTxt(m)}</span></dd></div>
    <div><dt>20% – GPS código ${esc(P.gps)}</dt><dd><b>${money(m.inss)}</b> ${fxSt(m.pgInss, m.venInss, m.inss)}</dd></div></dl>
    <div class="acts" style="margin-top:10px">${m.pgInss ? '' : `<button onclick="fxPagarPF('${pa}','GPS INSS (contribuinte individual)')">Registrar pagamento</button>`}</div></div></div>
   <div class="cols"><div class="card"><h2>IR do mês</h2><dl class="info">
@@ -2785,13 +2787,14 @@ fxVCfg = function () {
   <label class="fld"><span>CBS/IBS a partir de (mês)</span><input type="month" name="cbsDesde" value="${esc(P.desde)}"></label>
   <label class="fld"><span>Dia de vencimento da CBS/IBS (conferir)</span><input name="cbsDia" inputmode="numeric" value="${P.dia}"></label>
   <label class="fld chk w2"><input type="checkbox" name="reducao30" ${P.red ? 'checked' : ''}> Redução de 30% para a advocacia (multiplica CBS/IBS por 0,7)</label>
-  <label class="fld"><span>Base do INSS (contribuinte individual)</span><input name="inssBase" inputmode="decimal" value="${P.base === 'teto' ? 'teto' : mn(P.base)}" placeholder="teto"></label>
+  <label class="fld"><span>Base do INSS: receita do mês, teto ou valor fixo</span><input name="inssBase" value="${P.base === 'teto' || P.base === 'receita' ? P.base : mn(P.base)}" placeholder="receita"></label>
+  <label class="fld"><span>Salário mínimo do ano (base mínima do INSS)</span><input name="salMin" inputmode="decimal" value="${mn(P.salMin)}"></label>
   <label class="fld"><span>Teto do INSS do ano</span><input name="tetoInss" inputmode="decimal" value="${mn(P.teto)}"></label>
   <label class="fld"><span>Código da GPS</span><input name="gpsCodigo" value="${esc(P.gps)}"></label>
   <div class="mfoot w2"><span class="grow"></span><button class="pri" type="submit">Salvar ajustes</button></div></form></div>
   <div class="card"><h2>Como o ERMS calcula (pessoa física)</h2><div class="sub" style="line-height:1.6">
   • <b>CBS/IBS:</b> receita do mês × (CBS + IBS)${P.red ? ' × 0,7 (redução de 30% da advocacia)' : ''}, a partir de ${fxMesTxt(P.desde)}. As alíquotas de 2027 ainda podem mudar: confira e ajuste aqui.<br>
-  • <b>INSS:</b> 20% sobre a base escolhida (no máximo o teto), GPS código ${esc(P.gps)}, vencimento dia 15 do mês seguinte.<br>
+  • <b>INSS:</b> 20% sobre ${P.base === 'receita' ? 'o valor recebido no mês (no mínimo 1 salário mínimo, no máximo o teto; mês sem receita não gera GPS)' : 'a base escolhida (no máximo o teto)'}, GPS código ${esc(P.gps)}, vencimento dia 15 do mês seguinte.<br>
   • <b>IR retido:</b> 3% nas RPVs/precatórios (puxado dos Honorários); abate no ajuste anual.<br>
   • <b>Carnê-leão:</b> só para receitas pagas diretamente por cliente pessoa física; base = receita − livro-caixa dedutível − INSS; tabela mensal de 2026 com a redução da Lei 15.270/2025; vence no último dia útil do mês seguinte.<br>
   • <b>Ajuste anual:</b> tabela anual com a redução da Lei 15.270/2025, comparando declaração completa e simplificada, menos IR retido e carnê-leão pagos.<br>
@@ -2802,7 +2805,7 @@ function fxSalvarCfgPF(frm) {
   if (bloqueado()) return; const c = fxCfg(), E = frm.elements, pn = s => { const v = parseMoney(s); return v === '' ? '' : v };
   c.pfInicio = E.pfInicio.value; c.pfCnpj = E.pfCnpj.value.trim(); c.cbsPct = pn(E.cbsPct.value); c.ibsPct = pn(E.ibsPct.value); c.cbsDesde = E.cbsDesde.value || '2027-01';
   c.cbsDia = Math.min(28, Math.max(1, parseInt(E.cbsDia.value) || 20)); c.reducao30 = E.reducao30.checked;
-  const b = E.inssBase.value.trim(); c.inssBase = !b || /teto/i.test(b) ? 'teto' : parseMoney(b); c.tetoInss = parseMoney(E.tetoInss.value) || 8475.55; c.gpsCodigo = E.gpsCodigo.value.trim() || '1007';
+  const b = E.inssBase.value.trim(); c.inssBase = !b || /receita|entrada/i.test(b) ? 'receita' : /teto/i.test(b) ? 'teto' : parseMoney(b); c.salMin = parseMoney(E.salMin.value) || 1621; c.tetoInss = parseMoney(E.tetoInss.value) || 8475.55; c.gpsCodigo = E.gpsCodigo.value.trim() || '1007';
   c._m = new Date().toISOString(); save(); render(); toast('Ajustes fiscais salvos.');
 }
 /* tela principal: escolhe o modo */
